@@ -218,6 +218,12 @@ export function summarizeProperties(params: {
   });
 }
 
+/** Kiểm tra kỳ báo cáo có chứa tháng hiện tại (chưa kết thúc) để tránh so sánh sai với trọn kỳ trước. */
+export function isIncompletePeriod(period: string, curMonth: string): boolean {
+  if (period === 'all' || period === UNDATED || !hasMonth(curMonth)) return false;
+  return inPeriod(curMonth, period);
+}
+
 /** Kỳ liền trước tương ứng với tháng / quý / năm. Trả về null với 'all', UNDATED hoặc định dạng không hợp lệ. */
 export function previousPeriod(period: string): string | null {
   if (/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) return shiftMonth(period, -1);

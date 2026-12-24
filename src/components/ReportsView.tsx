@@ -14,6 +14,7 @@ import {
   comparePeriodDelta,
   formatReportCsv,
   inPeriod,
+  isIncompletePeriod,
   periodLabel as reportPeriodLabel,
   previousPeriod,
   reportMonths,
@@ -97,11 +98,13 @@ export function ReportsView(props: ReportsViewProps) {
     depositRefunded,
   } = summarizeBusiness(transactions, contracts, period);
 
-  const prevKey = previousPeriod(period);
+  const incomplete = isIncompletePeriod(period, curMonth);
+  const prevKey = incomplete ? null : previousPeriod(period);
   const prevBiz = prevKey ? summarizeBusiness(transactions, contracts, prevKey) : null;
-  const revDelta = prevBiz ? comparePeriodDelta(totalRevenue, prevBiz.revenue) : null;
-  const expDelta = prevBiz ? comparePeriodDelta(totalExpense, prevBiz.expense) : null;
-  const profitDelta = prevBiz ? comparePeriodDelta(netProfit, prevBiz.profit) : null;
+  const prevHasData = !!(prevBiz && (prevBiz.revenue !== 0 || prevBiz.expense !== 0 || prevBiz.profit !== 0));
+  const revDelta = prevBiz && prevHasData ? comparePeriodDelta(totalRevenue, prevBiz.revenue) : null;
+  const expDelta = prevBiz && prevHasData ? comparePeriodDelta(totalExpense, prevBiz.expense) : null;
+  const profitDelta = prevBiz && prevHasData ? comparePeriodDelta(netProfit, prevBiz.profit) : null;
 
   const aging = summarizeDebtAging(invoices, today, period);
   const multiProp = summarizePropertiesForPeriod({
@@ -137,7 +140,22 @@ export function ReportsView(props: ReportsViewProps) {
     d: ReturnType<typeof comparePeriodDelta> | null,
     invertColors = false
   ) => {
-    if (!d || !prevKey) return null;
+    if (incomplete) {
+      return (
+        <div className="text-[11px] font-medium text-slate-400 mt-1">
+          Kỳ chưa kết thúc
+        </div>
+      );
+    }
+    if (!prevKey) return null;
+    if (!prevHasData) {
+      return (
+        <div className="text-[11px] font-medium text-slate-400 mt-1">
+          Chưa có dữ liệu kỳ trước ({reportPeriodLabel(prevKey)})
+        </div>
+      );
+    }
+    if (!d) return null;
     if (d.direction === 'flat') {
       return (
         <div className="text-[11px] font-medium text-slate-400 mt-1">

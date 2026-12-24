@@ -7,6 +7,7 @@ import {
   comparePeriodDelta,
   formatReportCsv,
   inPeriod,
+  isIncompletePeriod,
   periodLabel,
   previousPeriod,
   reportMonths,
@@ -192,6 +193,14 @@ test('previousPeriod: lùi đúng qua ranh giới năm và trả null với all 
   assert.equal(previousPeriod('2026'), '2025');
   assert.equal(previousPeriod('all'), null);
   assert.equal(previousPeriod(UNDATED), null);
+  assert.equal(isIncompletePeriod('2026-10', '2026-10'), true);
+  assert.equal(isIncompletePeriod('2026-Q4', '2026-10'), true);
+  assert.equal(isIncompletePeriod('2026', '2026-10'), true);
+  assert.equal(isIncompletePeriod('2026-09', '2026-10'), false);
+  assert.equal(isIncompletePeriod('2026-Q3', '2026-10'), false);
+  assert.equal(isIncompletePeriod('2025', '2026-10'), false);
+  assert.equal(isIncompletePeriod('all', '2026-10'), false);
+  assert.equal(isIncompletePeriod(UNDATED, '2026-10'), false);
 });
 
 test('comparePeriodDelta: xử lý kỳ trước 0 và lợi nhuận âm sang dương đúng dấu', () => {

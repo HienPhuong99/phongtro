@@ -4,11 +4,17 @@ import {
   buildCalendarEvents,
   buildMonthlyChart,
   chartScale,
+  comparePeriodDelta,
+  formatReportCsv,
   inPeriod,
+  isIncompletePeriod,
   periodLabel,
+  previousPeriod,
   reportMonths,
   summarizeBusiness,
+  summarizeDebtAging,
   summarizeProperties,
+  summarizePropertiesForPeriod,
   UNDATED,
 } from './insights.ts';
 import type { CashTransaction, Contract, Invoice, Room } from '../types.ts';
@@ -162,4 +168,115 @@ test('chartScale: mọi điểm nằm trong khung kể cả tháng lỗ, mốc 0
   }
   assert.equal(chartScale([at(5, 0)], 170, 140).y(0), 170);
   assert.equal(chartScale([at(0, 10)], 170, 140).y(0), 100);
+});
+
+test('summarizeProperties: loại Thu tiền cọc khỏi collected và đọc được giao dịch thiếu isoDate', () => {
+  const rows = summarizeProperties({
+    properties: [{ id: 'a', name: 'Khu A' }] as never,
+    rooms: [{ propertyId: 'a', status: 'occupied' }] as Room[],
+    invoices: [] as Invoice[],
+    transactions: [
+      { propertyId: 'a', type: 'income', category: 'Thu tiền cọc', isoDate: '2026-10-01', date: '01/10/2026', amount: 5000000 },
+      { propertyId: 'a', type: 'income', category: 'Thu tiền hóa đơn', isoDate: '2026-10-03', date: '03/10/2026', amount: 2500000 },
+      { propertyId: 'a', type: 'income', category: 'Thu tiền hóa đơn', isoDate: '', date: '05/10/2026', amount: 500000 },
+    ] as CashTransaction[],
+    curMonth: '2026-10',
+  });
+  assert.equal(rows[0].collected, 3000000);
+});
+
+test('previousPeriod: lùi đúng qua ranh giới năm và trả null với all / UNDATED', () => {
+  assert.equal(previousPeriod('2026-01'), '2025-12');
+  assert.equal(previousPeriod('2026-10'), '2026-09');
+  assert.equal(previousPeriod('2026-Q1'), '2025-Q4');
+  assert.equal(previousPeriod('2026-Q3'), '2026-Q2');
+  assert.equal(previousPeriod('2026'), '2025');
+  assert.equal(previousPeriod('all'), null);
+  assert.equal(previousPeriod(UNDATED), null);
+  assert.equal(isIncompletePeriod('2026-10', '2026-10'), true);
+  assert.equal(isIncompletePeriod('2026-Q4', '2026-10'), true);
+  assert.equal(isIncompletePeriod('2026', '2026-10'), true);
+  assert.equal(isIncompletePeriod('2026-09', '2026-10'), false);
+  assert.equal(isIncompletePeriod('2026-Q3', '2026-10'), false);
+  assert.equal(isIncompletePeriod('2025', '2026-10'), false);
+  assert.equal(isIncompletePeriod('all', '2026-10'), false);
+  assert.equal(isIncompletePeriod(UNDATED, '2026-10'), false);
+});
+
+test('comparePeriodDelta: xử lý kỳ trước 0 và lợi nhuận âm sang dương đúng dấu', () => {
+  assert.deepEqual(comparePeriodDelta(12000000, 10000000), { delta: 2000000, pct: 0.2, direction: 'up' });
+  assert.deepEqual(comparePeriodDelta(8000000, 10000000), { delta: -2000000, pct: -0.2, direction: 'down' });
+  assert.deepEqual(comparePeriodDelta(500, 500), { delta: 0, pct: 0, direction: 'flat' });
+  assert.deepEqual(comparePeriodDelta(500000, 0), { delta: 500000, pct: null, direction: 'up' });
+  assert.deepEqual(comparePeriodDelta(500000, -1000000), { delta: 1500000, pct: 1.5, direction: 'up' });
+});
+
+test('summarizeDebtAging: phân đúng 4 nhóm tuổi nợ, bỏ nháp/đã thu/kỳ khác', () => {
+  const invs = [
+    { roomCode: 'P101', billingMonth: '2026-10', status: 'unpaid', totalAmount: 3000000, paidAmount: 0, dueDate: '15/10/2026' },
+    { roomCode: 'P102', billingMonth: '2026-10', status: 'partial', totalAmount: 2000000, paidAmount: 500000, dueDate: '08/10/2026' },
+    { roomCode: 'P103', billingMonth: '2026-10', status: 'unpaid', totalAmount: 1000000, paidAmount: 0, dueDate: '25/09/2026' },
+    { roomCode: 'P104', billingMonth: '2026-10', status: 'unpaid', totalAmount: 4000000, paidAmount: 0, dueDate: '01/09/2026' },
+    { roomCode: 'P104', billingMonth: '2026-10', status: 'unpaid', totalAmount: 1000000, paidAmount: 0, dueDate: '05/09/2026' },
+    { roomCode: 'P105', billingMonth: '2026-10', status: 'draft', totalAmount: 9999999, paidAmount: 0, dueDate: '01/09/2026' },
+    { roomCode: 'P106', billingMonth: '2026-10', status: 'paid', totalAmount: 3000000, paidAmount: 3000000, dueDate: '01/09/2026' },
+    { roomCode: 'P107', billingMonth: '2026-09', status: 'unpaid', totalAmount: 2000000, paidAmount: 0, dueDate: '05/09/2026' },
+  ] as Invoice[];
+  const res = summarizeDebtAging(invs, '11/10/2026', '2026-10');
+  assert.equal(res.totalAmount, 10500000);
+  assert.equal(res.totalCount, 5);
+  assert.equal(res.overdueAmount, 7500000);
+  assert.equal(res.overdueCount, 4);
+  assert.deepEqual(res.buckets.map((b) => [b.key, b.amount, b.rooms]), [
+    ['current', 3000000, ['P101']],
+    ['d1_7', 1500000, ['P102']],
+    ['d8_30', 1000000, ['P103']],
+    ['over30', 5000000, ['P104']],
+  ]);
+});
+
+test('summarizePropertiesForPeriod + formatReportCsv: P&L đa cơ sở khớp tổng và CSV chống công thức nhưng giữ số âm', () => {
+  const res = summarizePropertiesForPeriod({
+    properties: [{ id: 'a', name: 'Khu A' }, { id: 'b', name: 'Khu B' }] as never,
+    rooms: [
+      { propertyId: 'a', status: 'occupied' },
+      { propertyId: 'a', status: 'vacant' },
+      { propertyId: 'b', status: 'occupied' },
+    ] as Room[],
+    invoices: [
+      { propertyId: 'a', billingMonth: '2026-10', status: 'unpaid', totalAmount: 4000000, paidAmount: 1000000 },
+      { propertyId: 'b', billingMonth: '2026-10', status: 'paid', totalAmount: 3000000, paidAmount: 3000000 },
+    ] as Invoice[],
+    transactions: [
+      { propertyId: 'a', type: 'income', category: 'Thu tiền cọc', isoDate: '2026-10-01', amount: 5000000 },
+      { propertyId: 'a', type: 'income', category: 'Thu tiền hóa đơn', isoDate: '2026-10-02', amount: 1000000 },
+      { propertyId: 'a', type: 'expense', category: 'Sửa chữa', isoDate: '2026-10-03', amount: 2000000 },
+      { propertyId: 'b', type: 'income', category: 'Thu tiền hóa đơn', isoDate: '2026-10-05', amount: 3000000 },
+    ] as CashTransaction[],
+    contracts: [
+      { propertyId: 'a', status: 'terminated', moveOutDate: '04/10/2026', depositDeducted: 500000 },
+    ] as Contract[],
+    period: '2026-10',
+  });
+  assert.equal(res.rows[0].revenue, 1500000);
+  assert.equal(res.rows[0].profit, -500000);
+  assert.equal(res.rows[0].debt, 3000000);
+  assert.equal(res.rows[1].revenue, 3000000);
+  assert.equal(res.rows[1].profit, 3000000);
+  assert.deepEqual(res.totals, {
+    rooms: 3, occupied: 2, occupancyRate: 67,
+    invoiced: 7000000, revenue: 4500000, expense: 2000000, profit: 2500000, debt: 3000000,
+  });
+
+  const csv = formatReportCsv([
+    ['Kỳ', 'Lợi nhuận', 'Ghi chú'],
+    ['T10/2026', -1500000, '=CMD("calc")'],
+    ['T11/2026', 2000000, '@SUM(1,2) "ok"'],
+    ['T12/2026', 0, '-cmd()'],
+  ]);
+  assert.ok(csv.startsWith('\uFEFF'));
+  assert.ok(csv.includes('"-1500000"'));
+  assert.ok(csv.includes('"\'=CMD(""calc"")"'));
+  assert.ok(csv.includes('"\'@SUM(1,2) ""ok"""'));
+  assert.ok(csv.includes('"\'-cmd()"'));
 });

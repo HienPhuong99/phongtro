@@ -160,11 +160,13 @@ Các bộ lọc ở đầu màn Hợp đồng: **Hết hạn trong 60 ngày**, *
 - **Cọc phải trả**: tiền cọc đang giữ hộ khách, và các khoản cọc tới lúc phải trả lại (khách đã dọn đi). Chuyển khoản trả khách xong thì bấm **Đã chuyển trả**: app ghi một khoản chi "Hoàn tiền cọc".
 
 **Báo cáo**
+- Chọn kỳ ở ô góc trên bên phải: toàn bộ thời gian, năm, quý hoặc tháng. Biểu đồ luôn hiện 5 tháng gần nhất, tỷ lệ lấp đầy là của hôm nay.
 - Thực thu (lấy từ sổ thu chi), chi phí, lợi nhuận, tỷ lệ lấp đầy.
+- **Tiền cọc là tiền giữ hộ khách** nên nhận cọc không tính là doanh thu, hoàn cọc không tính là chi phí. Phần cọc trừ vào nợ khi khách trả phòng được tính là doanh thu của ngày trả phòng.
 - Biểu đồ thu – chi – lợi nhuận theo tháng: rê chuột vào cột để xem số tiền.
 - Nguồn thu, khoản chi theo hạng mục, phòng thu tốt nhất, phòng đang nợ nhiều.
 - **Sao chép số liệu** (dán vào Zalo hoặc ghi chú) và **Xuất báo cáo** (file CSV mở bằng Excel).
-- Báo cáo tính trên toàn bộ dữ liệu của cơ sở đang chọn, **chưa lọc được theo ngày / tháng / năm**.
+- File xuất ra có từng tháng trong kỳ và một dòng cộng. Báo cáo chỉ tính cơ sở đang chọn.
 
 **Lịch**: ngày ghi chỉ số, hạn thu tiền, ngày chốt kỳ của từng phòng tính theo ngày vào ở, hợp đồng sắp hết hạn.
 

@@ -65,7 +65,6 @@ import {
   SEED_CONTRACTS,
   SEED_INVOICES,
   SEED_TRANSACTIONS,
-  SEED_MONTHLY_CHART,
 } from './data/seedData';
 import {
   formatVND,
@@ -102,7 +101,17 @@ import { MoveOutModal } from './components/MoveOutModal';
 import { ExpenseModal } from './components/ExpenseModal';
 import { VIETQR_BANKS } from './utils/rooms';
 import { ElectricityRestructureModal } from './components/ElectricityRestructureModal';
-import { buildCalendarEvents, buildMonthlyChart, summarizeProperties } from './utils/insights';
+import {
+  buildCalendarEvents,
+  buildMonthlyChart,
+  chartScale,
+  inPeriod,
+  periodLabel as reportPeriodLabel,
+  reportMonths,
+  summarizeBusiness,
+  summarizeProperties,
+  UNDATED,
+} from './utils/insights';
 import { downloadSnapshotXlsx } from './utils/exportData';
 import { supabase } from './utils/supabase';
 import {
@@ -363,6 +372,7 @@ export function App() {
   const [invoiceSubTab, setInvoiceSubTab] = useState<'by_room' | 'all'>('by_room');
   const [invoiceFilter, setInvoiceFilter] = useState<string>('all');
   const [hoveredChartIdx, setHoveredChartIdx] = useState<number | null>(null);
+  const [reportPeriod, setReportPeriod] = useState('all');
 
   // Modals state
   const [isContractModalOpen, setIsContractModalOpen] = useState<boolean>(false);
@@ -1007,11 +1017,16 @@ export function App() {
     [allTransactions, currentProperty.id]
   );
 
-  // Biểu đồ: Bản Demo giữ số liệu mẫu 5 kỳ; tài khoản thật tính từ sổ thu chi. Lịch luôn tính từ dữ liệu.
+  // Biểu đồ và lịch luôn tính từ dữ liệu, để khớp với các số trên màn Báo cáo.
   const monthlyChart = useMemo(
-    () => (isDemoMode ? SEED_MONTHLY_CHART : buildMonthlyChart(transactions, curMonth)),
-    [isDemoMode, transactions, curMonth]
+    () => buildMonthlyChart(transactions, curMonth, 5, contracts),
+    [transactions, contracts, curMonth]
   );
+  const maxAbsProfit = Math.max(1, ...monthlyChart.map((d) => Math.abs(d.profit)));
+  const chartTickLabel = (value: number) => {
+    const million = Math.round(value / 100000) / 10;
+    return million === 0 ? '0' : `${million.toLocaleString('vi-VN')}tr`;
+  };
   const calendarEvents = useMemo(
     () => buildCalendarEvents({ today, curMonth, rooms: propertyRooms, invoices, contracts }),
     [today, curMonth, propertyRooms, invoices, contracts]
@@ -1055,16 +1070,7 @@ export function App() {
   );
 
   // Lợi nhuận tháng này
-  const currentMonthProfit = useMemo(() => {
-    const octTx = transactions.filter((t) => t.date.endsWith('/' + periodLabel));
-    const inc = octTx
-      .filter((t) => t.type === 'income')
-      .reduce((s, t) => s + t.amount, 0);
-    const exp = octTx
-      .filter((t) => t.type === 'expense')
-      .reduce((s, t) => s + t.amount, 0);
-    return inc - exp;
-  }, [transactions, periodLabel]);
+  const currentMonthProfit = monthlyChart[monthlyChart.length - 1].profit;
 
   // Hóa đơn quá hạn (các kỳ trước kỳ hiện tại chưa thu đủ)
   const overdueInvoices = useMemo(
@@ -1779,11 +1785,7 @@ export function App() {
       },
     ];
 
-    // Thang đo biểu đồ 5 tháng
-    const dashboardMaxChart = Math.max(
-      1,
-      ...monthlyChart.map((d) => Math.max(d.income, d.expense, d.profit))
-    );
+    const dashScale = chartScale(monthlyChart, 170, 140);
 
     // Thông số SVG Donut cho Trạng thái phòng (r = 44 => chu vi C ≈ 276.46)
     const donutRadius = 44;
@@ -2161,7 +2163,7 @@ export function App() {
                   {formatVND(currentMonthProfit)}
                 </div>
                 <div className="text-[11px] text-slate-400 mt-0.5">
-                  Thực thu trừ chi phí vận hành & hoàn cọc
+                  Doanh thu trừ chi phí, không tính tiền cọc
                 </div>
               </div>
               <div className="flex items-end gap-1 h-7">
@@ -2169,10 +2171,16 @@ export function App() {
                   <span
                     key={m.month}
                     className={`w-2 rounded-t ${
-                      i === monthlyChart.length - 1 ? 'bg-indigo-600' : 'bg-indigo-200'
+                      m.profit < 0
+                        ? i === monthlyChart.length - 1
+                          ? 'bg-rose-600'
+                          : 'bg-rose-300'
+                        : i === monthlyChart.length - 1
+                          ? 'bg-indigo-600'
+                          : 'bg-indigo-200'
                     }`}
                     style={{
-                      height: `${Math.max(25, Math.round((m.profit / dashboardMaxChart) * 100))}%`,
+                      height: `${Math.max(10, Math.round((Math.abs(m.profit) / maxAbsProfit) * 100))}%`,
                     }}
                   />
                 ))}
@@ -2279,9 +2287,8 @@ export function App() {
                 </defs>
 
                 {/* Đường lưới ngang */}
-                {[0, 0.25, 0.5, 0.75, 1].map((ratio, idx) => {
-                  const y = 170 - ratio * 140;
-                  const valLabel = Math.round((dashboardMaxChart * ratio) / 1000000);
+                {dashScale.ticks.map((tick, idx) => {
+                  const y = dashScale.y(tick);
                   return (
                     <g key={idx}>
                       <line
@@ -2298,22 +2305,24 @@ export function App() {
                         textAnchor="end"
                         className="fill-slate-400 text-[10px] tabular-nums"
                       >
-                        {valLabel === 0 ? '0' : `${valLabel}tr`}
+                        {chartTickLabel(tick)}
                       </text>
                     </g>
                   );
                 })}
 
-                {/* Vùng màu dưới đường lợi nhuận */}
+                <line x1="46" y1={dashScale.y(0)} x2="690" y2={dashScale.y(0)} stroke="#94A3B8" strokeWidth="1" />
+
+                {/* Vùng màu giữa đường lợi nhuận và mốc 0 */}
                 <polygon
                   points={[
-                    '115,170',
+                    `115,${dashScale.y(0)}`,
                     ...monthlyChart.map((pt, i) => {
                       const x = 115 + i * 130;
-                      const y = 170 - (pt.profit / dashboardMaxChart) * 140;
+                      const y = dashScale.y(pt.profit);
                       return `${x},${y}`;
                     }),
-                    `${115 + (monthlyChart.length - 1) * 130},170`,
+                    `${115 + (monthlyChart.length - 1) * 130},${dashScale.y(0)}`,
                   ].join(' ')}
                   fill="url(#dashProfitArea)"
                 />
@@ -2321,8 +2330,8 @@ export function App() {
                 {/* Cột Doanh thu & Chi phí */}
                 {monthlyChart.map((pt, i) => {
                   const xCenter = 115 + i * 130;
-                  const incH = (pt.income / dashboardMaxChart) * 140;
-                  const expH = Math.max(4, (pt.expense / dashboardMaxChart) * 140);
+                  const incH = dashScale.y(0) - dashScale.y(pt.income);
+                  const expH = Math.max(4, dashScale.y(0) - dashScale.y(pt.expense));
                   const isHovered = hoveredChartIdx === i;
                   return (
                     <g
@@ -2344,7 +2353,7 @@ export function App() {
                       {/* Cột Thu */}
                       <rect
                         x={xCenter - 22}
-                        y={170 - incH}
+                        y={dashScale.y(0) - incH}
                         width="20"
                         height={incH}
                         rx="4"
@@ -2353,7 +2362,7 @@ export function App() {
                       {/* Cột Chi */}
                       <rect
                         x={xCenter + 2}
-                        y={170 - expH}
+                        y={dashScale.y(0) - expH}
                         width="18"
                         height={expH}
                         rx="4"
@@ -2362,7 +2371,7 @@ export function App() {
                       {/* Giá trị tóm tắt trên đỉnh cột */}
                       <text
                         x={xCenter - 12}
-                        y={170 - incH - 5}
+                        y={dashScale.y(0) - incH - 5}
                         textAnchor="middle"
                         className="fill-blue-700 text-[9px] font-bold tabular-nums"
                       >
@@ -2390,7 +2399,7 @@ export function App() {
                   strokeLinejoin="round"
                   points={monthlyChart.map((pt, i) => {
                     const x = 115 + i * 130;
-                    const y = 170 - (pt.profit / dashboardMaxChart) * 140;
+                    const y = dashScale.y(pt.profit);
                     return `${x},${y}`;
                   }).join(' ')}
                 />
@@ -2398,7 +2407,7 @@ export function App() {
                 {/* Điểm tròn Lợi nhuận */}
                 {monthlyChart.map((pt, i) => {
                   const x = 115 + i * 130;
-                  const y = 170 - (pt.profit / dashboardMaxChart) * 140;
+                  const y = dashScale.y(pt.profit);
                   return (
                     <circle
                       key={pt.month}
@@ -4794,32 +4803,33 @@ export function App() {
 
   // 7. BÁO CÁO KINH DOANH
   const renderReports = () => {
+    const months = reportMonths(transactions, contracts, invoices, curMonth);
+    const scale = chartScale(monthlyChart, 185, 155);
+    const dated = months.filter((m) => m !== UNDATED);
+    const years = [...new Set(dated.map((m) => m.slice(0, 4)))];
+    const quarters = [...new Set(dated.map((m) => `${m.slice(0, 4)}-Q${Math.ceil(Number(m.slice(5)) / 3)}`))];
+    // Đổi sang cơ sở không có kỳ đang chọn thì quay về toàn bộ thời gian
+    const period = [...years, ...quarters, ...months].includes(reportPeriod) ? reportPeriod : 'all';
+    const periodInvoices = invoices.filter((i) => inPeriod(i.billingMonth, period));
     // Thực thu lấy từ sổ thu chi (gồm cả các khoản thu gộp của những kỳ không còn hóa đơn chi tiết)
-    const totalRevenue = transactions
-      .filter((t) => t.type === 'income' && t.category === 'Thu tiền hóa đơn')
-      .reduce((s, t) => s + t.amount, 0);
-    const totalExpense = transactions
-      .filter((t) => t.type === 'expense')
-      .reduce((s, t) => s + t.amount, 0);
-    const netProfit = totalRevenue - totalExpense;
-    const totalInvoiced = invoices
+    const {
+      invoiceIncome,
+      depositKept,
+      revenue: totalRevenue,
+      expense: totalExpense,
+      profit: netProfit,
+      expenseByCategory,
+      depositReceived,
+      depositRefunded,
+    } = summarizeBusiness(transactions, contracts, period);
+    const totalInvoiced = periodInvoices
       .filter((i) => i.status !== 'draft')
       .reduce((s, i) => s + i.totalAmount, 0);
-    const totalDebtReport = allUnpaidTotalAmount;
-    const depositIncome = transactions
-      .filter((t) => t.type === 'income' && t.category === 'Thu tiền cọc')
-      .reduce((s, t) => s + t.amount, 0);
-    const incomeTotal = totalRevenue + depositIncome;
-    const expenseByCategory = Object.entries(
-      transactions
-        .filter((t) => t.type === 'expense')
-        .reduce<Record<string, number>>((m, t) => {
-          m[t.category] = (m[t.category] || 0) + t.amount;
-          return m;
-        }, {})
-    ).sort((a, b) => b[1] - a[1]);
+    const totalDebtReport = periodInvoices
+      .filter((i) => i.status !== 'draft')
+      .reduce((s, i) => s + Math.max(0, i.totalAmount - i.paidAmount), 0);
     const roomStats = Object.values(
-      invoices
+      periodInvoices
         .filter((i) => i.status !== 'draft')
         .reduce<Record<string, { code: string; paid: number; debt: number }>>((m, i) => {
           const r = m[i.roomCode] || (m[i.roomCode] = { code: i.roomCode, paid: 0, debt: 0 });
@@ -4838,10 +4848,9 @@ export function App() {
       .slice(0, 3);
     const pctOf = (v: number, total: number) => (total > 0 ? Math.round((v / total) * 100) : 0);
 
-    const maxChartVal = 30000000;
-
     const handleCopyReport = () => {
       const summary = `BÁO CÁO KINH DOANH - ${currentProperty.name}
+- Kỳ: ${reportPeriodLabel(period)}
 - Doanh thu thực thu: ${formatVND(totalRevenue)}
 - Chi phí: ${formatVND(totalExpense)}
 - Lợi nhuận ròng: ${formatVND(netProfit)}
@@ -4852,13 +4861,14 @@ export function App() {
 
     const handleExportReportCsv = () => {
       const rows = [
-        ['Tháng', 'Doanh thu (VND)', 'Chi phí (VND)', 'Lợi nhuận (VND)'],
-        ...monthlyChart.map((m) => [
-          m.month,
-          String(m.income),
-          String(m.expense),
-          String(m.profit),
-        ]),
+        ['Tháng', 'Thu tiền hóa đơn', 'Cọc trừ vào nợ', 'Doanh thu', 'Chi phí', 'Lợi nhuận', 'Nhận cọc', 'Hoàn cọc'],
+        ...[...months.filter((m) => m === period || inPeriod(m, period)).reverse(), period].map((m, i, all) => {
+          const s = summarizeBusiness(transactions, contracts, m);
+          return [
+            i === all.length - 1 ? `Cộng ${reportPeriodLabel(m)}` : reportPeriodLabel(m),
+            ...[s.invoiceIncome, s.depositKept, s.revenue, s.expense, s.profit, s.depositReceived, s.depositRefunded].map(String),
+          ];
+        }),
       ];
       const csv =
         '\uFEFF' + rows.map((r) => r.map((c) => `"${c}"`).join(',')).join('\n');
@@ -4866,7 +4876,7 @@ export function App() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `Bao-cao-kinh-doanh-Quan-ly-phong-tro-2026.csv`;
+      a.download = `Bao-cao-kinh-doanh-${period === 'all' ? 'tat-ca' : period}.csv`;
       a.click();
       URL.revokeObjectURL(url);
       showToast('Đã xuất file Excel/CSV Báo cáo kinh doanh!');
@@ -4879,10 +4889,27 @@ export function App() {
           <div>
             <h1 className="text-xl font-bold text-slate-900">Báo cáo kinh doanh</h1>
             <p className="text-xs text-slate-500 mt-0.5">
-              Tính trên toàn bộ hóa đơn và sổ thu chi của {currentProperty.name}
+              {reportPeriodLabel(period)} · {currentProperty.name}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Kỳ báo cáo"
+              value={period}
+              onChange={(e) => setReportPeriod(e.target.value)}
+              className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700"
+            >
+              <option value="all">Toàn bộ thời gian</option>
+              {[['Năm', years] as const, ['Quý', quarters] as const, ['Tháng', months] as const].map(([group, list]) => (
+                <optgroup key={group} label={group}>
+                  {list.map((p) => (
+                    <option key={p} value={p}>
+                      {reportPeriodLabel(p)}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
             <button
               type="button"
               onClick={handleCopyReport}
@@ -4981,7 +5008,7 @@ export function App() {
         <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-sm space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-slate-900">
-              Doanh thu · Chi phí · Lợi nhuận
+              Doanh thu · Chi phí · Lợi nhuận 5 tháng gần nhất
             </h2>
             <div className="flex items-center gap-4 text-xs">
               <span className="inline-flex items-center gap-1.5 text-slate-600">
@@ -5002,9 +5029,8 @@ export function App() {
               className="w-full h-full overflow-visible"
             >
               {/* Grid lines */}
-              {[0, 0.25, 0.5, 0.75, 1].map((ratio, idx) => {
-                const y = 185 - ratio * 155;
-                const labelMap = ['0', '7,3tr', '15tr', '22tr', '29tr'];
+              {scale.ticks.map((tick, idx) => {
+                const y = scale.y(tick);
                 return (
                   <g key={idx}>
                     <line
@@ -5021,22 +5047,24 @@ export function App() {
                       textAnchor="end"
                       className="fill-slate-400 text-[10px]"
                     >
-                      {labelMap[idx]}
+                      {chartTickLabel(tick)}
                     </text>
                   </g>
                 );
               })}
 
-              {/* Area under profit line */}
+              <line x1="50" y1={scale.y(0)} x2="720" y2={scale.y(0)} stroke="#94A3B8" strokeWidth="1" />
+
+              {/* Area between profit line and zero */}
               <polygon
                 points={[
-                  `130,185`,
+                  `130,${scale.y(0)}`,
                   ...monthlyChart.map((pt, i) => {
                     const x = 130 + i * 135;
-                    const y = 185 - (pt.profit / maxChartVal) * 155;
+                    const y = scale.y(pt.profit);
                     return `${x},${y}`;
                   }),
-                  `${130 + (monthlyChart.length - 1) * 135},185`,
+                  `${130 + (monthlyChart.length - 1) * 135},${scale.y(0)}`,
                 ].join(' ')}
                 fill="rgba(16, 185, 129, 0.08)"
               />
@@ -5044,8 +5072,8 @@ export function App() {
               {/* Bars */}
               {monthlyChart.map((pt, i) => {
                 const xCenter = 130 + i * 135;
-                const incH = (pt.income / maxChartVal) * 155;
-                const expH = Math.max(4, (pt.expense / maxChartVal) * 155);
+                const incH = scale.y(0) - scale.y(pt.income);
+                const expH = Math.max(4, scale.y(0) - scale.y(pt.expense));
                 return (
                   <g
                     key={pt.month}
@@ -5056,7 +5084,7 @@ export function App() {
                     {/* Income bar */}
                     <rect
                       x={xCenter - 20}
-                      y={185 - incH}
+                      y={scale.y(0) - incH}
                       width="20"
                       height={incH}
                       rx="3"
@@ -5065,7 +5093,7 @@ export function App() {
                     {/* Expense bar */}
                     <rect
                       x={xCenter + 2}
-                      y={185 - expH}
+                      y={scale.y(0) - expH}
                       width="18"
                       height={expH}
                       rx="3"
@@ -5091,7 +5119,7 @@ export function App() {
                 strokeWidth="2.5"
                 points={monthlyChart.map((pt, i) => {
                   const x = 130 + i * 135;
-                  const y = 185 - (pt.profit / maxChartVal) * 155;
+                  const y = scale.y(pt.profit);
                   return `${x},${y}`;
                 }).join(' ')}
               />
@@ -5099,7 +5127,7 @@ export function App() {
               {/* Profit Dots */}
               {monthlyChart.map((pt, i) => {
                 const x = 130 + i * 135;
-                const y = 185 - (pt.profit / maxChartVal) * 155;
+                const y = scale.y(pt.profit);
                 return (
                   <circle
                     key={pt.month}
@@ -5141,30 +5169,34 @@ export function App() {
           <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-sm space-y-4">
             <div>
               <h3 className="text-sm font-bold text-slate-900">Nguồn thu</h3>
-              <p className="text-xs text-slate-400">Tổng {formatVND(incomeTotal)}</p>
+              <p className="text-xs text-slate-400">Tổng {formatVND(totalRevenue)}</p>
             </div>
             <div className="space-y-3 text-xs">
               {[
-                ['Thu tiền hóa đơn', totalRevenue],
-                ['Thu tiền cọc', depositIncome],
+                ['Thu tiền hóa đơn', invoiceIncome],
+                ['Cọc trừ vào nợ khi trả phòng', depositKept],
               ].map(([label, value]) => (
                 <div key={label}>
                   <div className="flex justify-between mb-1">
                     <span className="text-slate-700">{label}</span>
                     <span className="font-bold text-slate-900">
                       {formatVND(Number(value))} ·{' '}
-                      <span className="text-slate-400">{pctOf(Number(value), incomeTotal)}%</span>
+                      <span className="text-slate-400">{pctOf(Number(value), totalRevenue)}%</span>
                     </span>
                   </div>
                   <div className="w-full h-2 rounded-full bg-slate-100">
                     <div
                       className="h-full rounded-full bg-blue-600"
-                      style={{ width: `${pctOf(Number(value), incomeTotal)}%` }}
+                      style={{ width: `${pctOf(Number(value), totalRevenue)}%` }}
                     />
                   </div>
                 </div>
               ))}
             </div>
+            <p className="text-[11px] text-slate-500 border-t border-slate-100 pt-3">
+              Tiền cọc giữ hộ khách, không tính vào lợi nhuận: nhận {formatVND(depositReceived)}, hoàn{' '}
+              {formatVND(depositRefunded)}.
+            </p>
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-sm space-y-4">

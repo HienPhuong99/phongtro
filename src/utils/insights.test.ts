@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import {
   buildCalendarEvents,
   buildMonthlyChart,
+  chartScale,
   inPeriod,
   periodLabel,
   reportMonths,
   summarizeBusiness,
   summarizeProperties,
+  UNDATED,
 } from './insights.ts';
 import type { CashTransaction, Contract, Invoice, Room } from '../types.ts';
 
@@ -131,4 +133,33 @@ test('inPeriod + reportMonths: các tháng cộng lại bằng quý, các quý b
 
 test('periodLabel: tên kỳ', () => {
   assert.deepEqual(['all', '2026', '2026-Q3', '2026-09'].map(periodLabel), ['Toàn bộ thời gian', 'Năm 2026', 'Quý 3/2026', 'Tháng 9/2026']);
+});
+
+test('khoản thiếu ngày trả phòng nằm ở kỳ "Không rõ ngày", tổng các dòng CSV luôn bằng "all"', () => {
+  const ledger = [
+    tx('2026-10-05', 'income', 'Thu tiền hóa đơn', 3000000),
+    tx('2026-13-05', 'income', 'Thu tiền hóa đơn', 40000),
+    tx('', 'expense', 'Vệ sinh', 1000),
+  ];
+  const contracts = [{ status: 'terminated', moveOutDate: '', depositDeducted: 1500000 }] as Contract[];
+  const periods = reportMonths(ledger, contracts, [], '2026-10');
+  assert.deepEqual(periods, ['2026-10', UNDATED]);
+  const profit = (p: string) => summarizeBusiness(ledger, contracts, p).profit;
+  assert.equal(profit('2026-10'), 3000000);
+  assert.equal(profit('2026'), 3000000);
+  assert.equal(profit(UNDATED), 1539000);
+  assert.equal(periods.reduce((s, p) => s + profit(p), 0), profit('all'));
+  assert.equal(periodLabel(UNDATED), 'Không rõ ngày');
+});
+
+test('chartScale: mọi điểm nằm trong khung kể cả tháng lỗ, mốc 0 nằm ở đáy khi không lỗ', () => {
+  const at = (income: number, expense: number) => ({ income, expense, profit: income - expense });
+  for (const chart of [[at(0, 10000000)], [at(29000000, 1), at(1, 30000000)], [at(5, 0)], [at(0, 0)]]) {
+    const { y, ticks } = chartScale(chart, 170, 140);
+    for (const v of [...ticks, 0, ...chart.flatMap((d) => [d.income, d.expense, d.profit])]) {
+      assert.ok(y(v) >= 30 - 1e-6 && y(v) <= 170 + 1e-6, `${v} -> ${y(v)}`);
+    }
+  }
+  assert.equal(chartScale([at(5, 0)], 170, 140).y(0), 170);
+  assert.equal(chartScale([at(0, 10)], 170, 140).y(0), 100);
 });

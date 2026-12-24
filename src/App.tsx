@@ -104,11 +104,13 @@ import { ElectricityRestructureModal } from './components/ElectricityRestructure
 import {
   buildCalendarEvents,
   buildMonthlyChart,
+  chartScale,
   inPeriod,
   periodLabel as reportPeriodLabel,
   reportMonths,
   summarizeBusiness,
   summarizeProperties,
+  UNDATED,
 } from './utils/insights';
 import { downloadSnapshotXlsx } from './utils/exportData';
 import { supabase } from './utils/supabase';
@@ -1020,7 +1022,11 @@ export function App() {
     () => buildMonthlyChart(transactions, curMonth, 5, contracts),
     [transactions, contracts, curMonth]
   );
-  const chartMax = Math.max(1, ...monthlyChart.map((d) => Math.max(d.income, d.expense, d.profit)));
+  const maxAbsProfit = Math.max(1, ...monthlyChart.map((d) => Math.abs(d.profit)));
+  const chartTickLabel = (value: number) => {
+    const million = Math.round(value / 100000) / 10;
+    return million === 0 ? '0' : `${million.toLocaleString('vi-VN')}tr`;
+  };
   const calendarEvents = useMemo(
     () => buildCalendarEvents({ today, curMonth, rooms: propertyRooms, invoices, contracts }),
     [today, curMonth, propertyRooms, invoices, contracts]
@@ -1779,6 +1785,8 @@ export function App() {
       },
     ];
 
+    const dashScale = chartScale(monthlyChart, 170, 140);
+
     // Thông số SVG Donut cho Trạng thái phòng (r = 44 => chu vi C ≈ 276.46)
     const donutRadius = 44;
     const donutCircumference = 2 * Math.PI * donutRadius;
@@ -2163,10 +2171,16 @@ export function App() {
                   <span
                     key={m.month}
                     className={`w-2 rounded-t ${
-                      i === monthlyChart.length - 1 ? 'bg-indigo-600' : 'bg-indigo-200'
+                      m.profit < 0
+                        ? i === monthlyChart.length - 1
+                          ? 'bg-rose-600'
+                          : 'bg-rose-300'
+                        : i === monthlyChart.length - 1
+                          ? 'bg-indigo-600'
+                          : 'bg-indigo-200'
                     }`}
                     style={{
-                      height: `${Math.max(25, Math.round((m.profit / chartMax) * 100))}%`,
+                      height: `${Math.max(10, Math.round((Math.abs(m.profit) / maxAbsProfit) * 100))}%`,
                     }}
                   />
                 ))}
@@ -2273,9 +2287,8 @@ export function App() {
                 </defs>
 
                 {/* Đường lưới ngang */}
-                {[0, 0.25, 0.5, 0.75, 1].map((ratio, idx) => {
-                  const y = 170 - ratio * 140;
-                  const valLabel = Math.round((chartMax * ratio) / 1000000);
+                {dashScale.ticks.map((tick, idx) => {
+                  const y = dashScale.y(tick);
                   return (
                     <g key={idx}>
                       <line
@@ -2292,22 +2305,24 @@ export function App() {
                         textAnchor="end"
                         className="fill-slate-400 text-[10px] tabular-nums"
                       >
-                        {valLabel === 0 ? '0' : `${valLabel}tr`}
+                        {chartTickLabel(tick)}
                       </text>
                     </g>
                   );
                 })}
 
-                {/* Vùng màu dưới đường lợi nhuận */}
+                <line x1="46" y1={dashScale.y(0)} x2="690" y2={dashScale.y(0)} stroke="#94A3B8" strokeWidth="1" />
+
+                {/* Vùng màu giữa đường lợi nhuận và mốc 0 */}
                 <polygon
                   points={[
-                    '115,170',
+                    `115,${dashScale.y(0)}`,
                     ...monthlyChart.map((pt, i) => {
                       const x = 115 + i * 130;
-                      const y = 170 - (pt.profit / chartMax) * 140;
+                      const y = dashScale.y(pt.profit);
                       return `${x},${y}`;
                     }),
-                    `${115 + (monthlyChart.length - 1) * 130},170`,
+                    `${115 + (monthlyChart.length - 1) * 130},${dashScale.y(0)}`,
                   ].join(' ')}
                   fill="url(#dashProfitArea)"
                 />
@@ -2315,8 +2330,8 @@ export function App() {
                 {/* Cột Doanh thu & Chi phí */}
                 {monthlyChart.map((pt, i) => {
                   const xCenter = 115 + i * 130;
-                  const incH = (pt.income / chartMax) * 140;
-                  const expH = Math.max(4, (pt.expense / chartMax) * 140);
+                  const incH = dashScale.y(0) - dashScale.y(pt.income);
+                  const expH = Math.max(4, dashScale.y(0) - dashScale.y(pt.expense));
                   const isHovered = hoveredChartIdx === i;
                   return (
                     <g
@@ -2338,7 +2353,7 @@ export function App() {
                       {/* Cột Thu */}
                       <rect
                         x={xCenter - 22}
-                        y={170 - incH}
+                        y={dashScale.y(0) - incH}
                         width="20"
                         height={incH}
                         rx="4"
@@ -2347,7 +2362,7 @@ export function App() {
                       {/* Cột Chi */}
                       <rect
                         x={xCenter + 2}
-                        y={170 - expH}
+                        y={dashScale.y(0) - expH}
                         width="18"
                         height={expH}
                         rx="4"
@@ -2356,7 +2371,7 @@ export function App() {
                       {/* Giá trị tóm tắt trên đỉnh cột */}
                       <text
                         x={xCenter - 12}
-                        y={170 - incH - 5}
+                        y={dashScale.y(0) - incH - 5}
                         textAnchor="middle"
                         className="fill-blue-700 text-[9px] font-bold tabular-nums"
                       >
@@ -2384,7 +2399,7 @@ export function App() {
                   strokeLinejoin="round"
                   points={monthlyChart.map((pt, i) => {
                     const x = 115 + i * 130;
-                    const y = 170 - (pt.profit / chartMax) * 140;
+                    const y = dashScale.y(pt.profit);
                     return `${x},${y}`;
                   }).join(' ')}
                 />
@@ -2392,7 +2407,7 @@ export function App() {
                 {/* Điểm tròn Lợi nhuận */}
                 {monthlyChart.map((pt, i) => {
                   const x = 115 + i * 130;
-                  const y = 170 - (pt.profit / chartMax) * 140;
+                  const y = dashScale.y(pt.profit);
                   return (
                     <circle
                       key={pt.month}
@@ -4789,8 +4804,10 @@ export function App() {
   // 7. BÁO CÁO KINH DOANH
   const renderReports = () => {
     const months = reportMonths(transactions, contracts, invoices, curMonth);
-    const years = [...new Set(months.map((m) => m.slice(0, 4)))];
-    const quarters = [...new Set(months.map((m) => `${m.slice(0, 4)}-Q${Math.ceil(Number(m.slice(5)) / 3)}`))];
+    const scale = chartScale(monthlyChart, 185, 155);
+    const dated = months.filter((m) => m !== UNDATED);
+    const years = [...new Set(dated.map((m) => m.slice(0, 4)))];
+    const quarters = [...new Set(dated.map((m) => `${m.slice(0, 4)}-Q${Math.ceil(Number(m.slice(5)) / 3)}`))];
     // Đổi sang cơ sở không có kỳ đang chọn thì quay về toàn bộ thời gian
     const period = [...years, ...quarters, ...months].includes(reportPeriod) ? reportPeriod : 'all';
     const periodInvoices = invoices.filter((i) => inPeriod(i.billingMonth, period));
@@ -4845,7 +4862,7 @@ export function App() {
     const handleExportReportCsv = () => {
       const rows = [
         ['Tháng', 'Thu tiền hóa đơn', 'Cọc trừ vào nợ', 'Doanh thu', 'Chi phí', 'Lợi nhuận', 'Nhận cọc', 'Hoàn cọc'],
-        ...[...months.filter((m) => inPeriod(m, period)).reverse(), period].map((m, i, all) => {
+        ...[...months.filter((m) => m === period || inPeriod(m, period)).reverse(), period].map((m, i, all) => {
           const s = summarizeBusiness(transactions, contracts, m);
           return [
             i === all.length - 1 ? `Cộng ${reportPeriodLabel(m)}` : reportPeriodLabel(m),
@@ -5012,9 +5029,8 @@ export function App() {
               className="w-full h-full overflow-visible"
             >
               {/* Grid lines */}
-              {[0, 0.25, 0.5, 0.75, 1].map((ratio, idx) => {
-                const y = 185 - ratio * 155;
-                const million = (chartMax * ratio) / 1000000;
+              {scale.ticks.map((tick, idx) => {
+                const y = scale.y(tick);
                 return (
                   <g key={idx}>
                     <line
@@ -5031,22 +5047,24 @@ export function App() {
                       textAnchor="end"
                       className="fill-slate-400 text-[10px]"
                     >
-                      {million === 0 ? '0' : `${million.toLocaleString('vi-VN', { maximumFractionDigits: 1 })}tr`}
+                      {chartTickLabel(tick)}
                     </text>
                   </g>
                 );
               })}
 
-              {/* Area under profit line */}
+              <line x1="50" y1={scale.y(0)} x2="720" y2={scale.y(0)} stroke="#94A3B8" strokeWidth="1" />
+
+              {/* Area between profit line and zero */}
               <polygon
                 points={[
-                  `130,185`,
+                  `130,${scale.y(0)}`,
                   ...monthlyChart.map((pt, i) => {
                     const x = 130 + i * 135;
-                    const y = 185 - (pt.profit / chartMax) * 155;
+                    const y = scale.y(pt.profit);
                     return `${x},${y}`;
                   }),
-                  `${130 + (monthlyChart.length - 1) * 135},185`,
+                  `${130 + (monthlyChart.length - 1) * 135},${scale.y(0)}`,
                 ].join(' ')}
                 fill="rgba(16, 185, 129, 0.08)"
               />
@@ -5054,8 +5072,8 @@ export function App() {
               {/* Bars */}
               {monthlyChart.map((pt, i) => {
                 const xCenter = 130 + i * 135;
-                const incH = (pt.income / chartMax) * 155;
-                const expH = Math.max(4, (pt.expense / chartMax) * 155);
+                const incH = scale.y(0) - scale.y(pt.income);
+                const expH = Math.max(4, scale.y(0) - scale.y(pt.expense));
                 return (
                   <g
                     key={pt.month}
@@ -5066,7 +5084,7 @@ export function App() {
                     {/* Income bar */}
                     <rect
                       x={xCenter - 20}
-                      y={185 - incH}
+                      y={scale.y(0) - incH}
                       width="20"
                       height={incH}
                       rx="3"
@@ -5075,7 +5093,7 @@ export function App() {
                     {/* Expense bar */}
                     <rect
                       x={xCenter + 2}
-                      y={185 - expH}
+                      y={scale.y(0) - expH}
                       width="18"
                       height={expH}
                       rx="3"
@@ -5101,7 +5119,7 @@ export function App() {
                 strokeWidth="2.5"
                 points={monthlyChart.map((pt, i) => {
                   const x = 130 + i * 135;
-                  const y = 185 - (pt.profit / chartMax) * 155;
+                  const y = scale.y(pt.profit);
                   return `${x},${y}`;
                 }).join(' ')}
               />
@@ -5109,7 +5127,7 @@ export function App() {
               {/* Profit Dots */}
               {monthlyChart.map((pt, i) => {
                 const x = 130 + i * 135;
-                const y = 185 - (pt.profit / chartMax) * 155;
+                const y = scale.y(pt.profit);
                 return (
                   <circle
                     key={pt.month}

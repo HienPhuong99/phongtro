@@ -5,9 +5,14 @@ const monthLabel = (ym: string) => `T${Number(ym.slice(5))}/${ym.slice(0, 4)}`;
 
 const txDate = (t: CashTransaction) => t.isoDate || vnToIsoDate(t.date);
 
-/** Kỳ báo cáo: 'all', năm 'YYYY', quý 'YYYY-Qn' hoặc tháng 'YYYY-MM'. `date` là 'YYYY-MM' hoặc 'YYYY-MM-DD'. */
+/** Kỳ gom các khoản thiếu ngày hoặc sai ngày, để tổng các kỳ luôn bằng 'all'. */
+export const UNDATED = 'undated';
+const hasMonth = (date: string) => /^\d{4}-(0[1-9]|1[0-2])(-|$)/.test(date);
+
+/** Kỳ báo cáo: 'all', năm 'YYYY', quý 'YYYY-Qn', tháng 'YYYY-MM' hoặc UNDATED. `date` là 'YYYY-MM' hoặc 'YYYY-MM-DD'. */
 export function inPeriod(date: string, period: string): boolean {
   if (period === 'all') return true;
+  if (!hasMonth(date)) return period === UNDATED;
   const [year, quarter] = period.split('-Q');
   if (!quarter) return date.startsWith(period);
   return date.startsWith(year) && Math.ceil(Number(date.slice(5, 7)) / 3) === Number(quarter);
@@ -15,6 +20,7 @@ export function inPeriod(date: string, period: string): boolean {
 
 export function periodLabel(period: string): string {
   if (period === 'all') return 'Toàn bộ thời gian';
+  if (period === UNDATED) return 'Không rõ ngày';
   const [year, quarter] = period.split('-Q');
   if (quarter) return `Quý ${quarter}/${year}`;
   return period.length === 4 ? `Năm ${period}` : `Tháng ${Number(period.slice(5))}/${period.slice(0, 4)}`;
@@ -52,7 +58,7 @@ export function summarizeBusiness(transactions: CashTransaction[], contracts: Co
   };
 }
 
-/** Các tháng 'YYYY-MM' có phát sinh, mới nhất trước; luôn có `curMonth`. */
+/** Các tháng 'YYYY-MM' có phát sinh, mới nhất trước; luôn có `curMonth`. Có khoản thiếu ngày thì thêm UNDATED ở cuối. */
 export function reportMonths(
   transactions: CashTransaction[],
   contracts: Contract[],
@@ -64,8 +70,19 @@ export function reportMonths(
     ...keptDeposits(contracts).map((k) => k.date),
     ...invoices.filter((i) => i.status !== 'draft').map((i) => i.billingMonth),
   ];
-  const months = dates.map((d) => d.slice(0, 7)).filter((m) => /^\d{4}-\d{2}$/.test(m));
-  return [...new Set([curMonth, ...months])].sort().reverse();
+  const months = dates.filter(hasMonth).map((d) => d.slice(0, 7));
+  return [...[...new Set([curMonth, ...months])].sort().reverse(), ...(dates.every(hasMonth) ? [] : [UNDATED])];
+}
+
+/** Đổi số tiền sang tung độ SVG. Có tháng lỗ thì trục mở xuống dưới 0, nên không điểm nào ra ngoài khung. */
+export function chartScale(chart: { income: number; expense: number; profit: number }[], bottom: number, height: number) {
+  const values = chart.flatMap((d) => [d.income, d.expense, d.profit]);
+  const min = Math.min(0, ...values);
+  const span = Math.max(0, ...values) - min || 1;
+  return {
+    y: (value: number) => bottom - ((value - min) / span) * height,
+    ticks: [0, 0.25, 0.5, 0.75, 1].map((ratio) => min + ratio * span),
+  };
 }
 
 /** Doanh thu / chi phí / lợi nhuận `n` kỳ gần nhất (tới `curMonth`). */

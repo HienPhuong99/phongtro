@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCalendarEvents, buildMonthlyChart, summarizeProperties } from './insights.ts';
+import {
+  buildCalendarEvents,
+  buildMonthlyChart,
+  inPeriod,
+  periodLabel,
+  reportMonths,
+  summarizeBusiness,
+  summarizeProperties,
+} from './insights.ts';
 import type { CashTransaction, Contract, Invoice, Room } from '../types.ts';
 
 test('buildMonthlyChart: 5 kỳ gần nhất, qua năm, kỳ không có giao dịch = 0', () => {
@@ -62,4 +70,65 @@ test('summarizeProperties: mỗi khu đếm phòng, đã thu trong kỳ, còn n�
   });
   assert.deepEqual(rows[0], { id: 'a', name: 'Khu A', rooms: 2, occupied: 1, vacant: 1, collected: 500000, debt: 2500000 });
   assert.deepEqual(rows[1], { id: 'b', name: 'Khu B', rooms: 1, occupied: 0, vacant: 0, collected: 0, debt: 0 });
+});
+
+const tx = (isoDate: string, type: string, category: string, amount: number) =>
+  ({ isoDate, date: '', type, category, amount }) as CashTransaction;
+
+test('summarizeBusiness: nhận rồi hoàn cọc không làm lãi hay lỗ, cọc trừ nợ là doanh thu ngày trả phòng', () => {
+  const ledger = [
+    tx('2026-07-01', 'income', 'Thu tiền cọc', 5000000),
+    tx('2026-07-10', 'income', 'Thu tiền hóa đơn', 3000000),
+    tx('2026-07-12', 'expense', 'Vệ sinh', 200000),
+    tx('2026-10-05', 'expense', 'Hoàn tiền cọc', 4100000),
+  ];
+  const contracts = [
+    { status: 'terminated', moveOutDate: '30/09/2026', depositAmount: 5000000, depositDeducted: 900000 },
+    { status: 'active', depositDeducted: 777 },
+    { status: 'terminated', moveOutDate: '01/09/2026' },
+  ] as Contract[];
+
+  const all = summarizeBusiness(ledger, contracts, 'all');
+  assert.equal(all.revenue, 3900000);
+  assert.equal(all.expense, 200000);
+  assert.equal(all.profit, 3700000);
+  assert.deepEqual(all.expenseByCategory, [['Vệ sinh', 200000]]);
+  // Cọc nhận = cọc giữ lại + cọc hoàn: mọi đồng cọc đều có chỗ
+  assert.equal(all.depositReceived, all.depositKept + all.depositRefunded);
+
+  assert.equal(summarizeBusiness(ledger, contracts, '2026-07').profit, 2800000);
+  assert.equal(summarizeBusiness(ledger, contracts, '2026-09').profit, 900000);
+  assert.equal(summarizeBusiness(ledger, contracts, '2026-10').profit, 0);
+  assert.equal(summarizeBusiness(ledger, contracts, '2026-Q3').profit, 3700000);
+  assert.equal(buildMonthlyChart(ledger, '2026-10', 5, contracts)[3].profit, 900000);
+});
+
+test('inPeriod + reportMonths: các tháng cộng lại bằng quý, các quý bằng năm; sổ thiếu isoDate vẫn tính', () => {
+  assert.equal(inPeriod('2026-03-31', '2026-Q1'), true);
+  assert.equal(inPeriod('2026-04-01', '2026-Q1'), false);
+  assert.equal(inPeriod('2025-02-01', '2026-Q1'), false);
+  assert.equal(inPeriod('2026-12', '2026-Q4'), true);
+  assert.equal(inPeriod('', '2026'), false);
+
+  const ledger = Array.from({ length: 24 }, (_, i) =>
+    tx(`${2025 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}-28`, 'income', 'Thu tiền hóa đơn', 2 ** i)
+  );
+  const total = (p: string) => summarizeBusiness(ledger, [], p).revenue;
+  const months = reportMonths(ledger, [], [], '2026-12');
+  assert.equal(months.length, 24);
+  assert.equal(months[0], '2026-12');
+  for (const y of ['2025', '2026']) {
+    const inYear = months.filter((m) => m.startsWith(y));
+    assert.equal(inYear.reduce((s, m) => s + total(m), 0), total(y));
+    assert.equal([1, 2, 3, 4].reduce((s, q) => s + total(`${y}-Q${q}`), 0), total(y));
+  }
+  assert.equal(total('2025') + total('2026'), total('all'));
+
+  const noIso = { date: '05/08/2026', type: 'income', category: 'Thu tiền hóa đơn', amount: 9 } as CashTransaction;
+  assert.equal(summarizeBusiness([noIso], [], '2026-08').revenue, 9);
+  assert.deepEqual(reportMonths([noIso], [], [{ billingMonth: '2026-11', status: 'draft' }] as Invoice[], '2026-10'), ['2026-10', '2026-08']);
+});
+
+test('periodLabel: tên kỳ', () => {
+  assert.deepEqual(['all', '2026', '2026-Q3', '2026-09'].map(periodLabel), ['Toàn bộ thời gian', 'Năm 2026', 'Quý 3/2026', 'Tháng 9/2026']);
 });

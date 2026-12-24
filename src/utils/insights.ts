@@ -1,16 +1,79 @@
 import type { CalendarEventItem, CashTransaction, Contract, Invoice, Property, Room } from '../types.ts';
-import { daysBetweenVN, parseDateVN, shiftMonth } from './format.ts';
+import { daysBetweenVN, parseDateVN, shiftMonth, vnToIsoDate } from './format.ts';
 
 const monthLabel = (ym: string) => `T${Number(ym.slice(5))}/${ym.slice(0, 4)}`;
 
-/** Thu / chi / lợi nhuận `n` kỳ gần nhất (tới `curMonth`) theo sổ thu chi. */
-export function buildMonthlyChart(transactions: CashTransaction[], curMonth: string, n = 5) {
+const txDate = (t: CashTransaction) => t.isoDate || vnToIsoDate(t.date);
+
+/** Kỳ báo cáo: 'all', năm 'YYYY', quý 'YYYY-Qn' hoặc tháng 'YYYY-MM'. `date` là 'YYYY-MM' hoặc 'YYYY-MM-DD'. */
+export function inPeriod(date: string, period: string): boolean {
+  if (period === 'all') return true;
+  const [year, quarter] = period.split('-Q');
+  if (!quarter) return date.startsWith(period);
+  return date.startsWith(year) && Math.ceil(Number(date.slice(5, 7)) / 3) === Number(quarter);
+}
+
+export function periodLabel(period: string): string {
+  if (period === 'all') return 'Toàn bộ thời gian';
+  const [year, quarter] = period.split('-Q');
+  if (quarter) return `Quý ${quarter}/${year}`;
+  return period.length === 4 ? `Năm ${period}` : `Tháng ${Number(period.slice(5))}/${period.slice(0, 4)}`;
+}
+
+/** Cọc giữ lại của các hợp đồng đã trả phòng, tính vào ngày trả phòng. */
+const keptDeposits = (contracts: Contract[]) =>
+  contracts
+    .filter((c) => c.status === 'terminated' && (c.depositDeducted || 0) > 0)
+    .map((c) => ({ date: vnToIsoDate(c.moveOutDate || ''), amount: c.depositDeducted || 0 }));
+
+/**
+ * Kết quả kinh doanh trong kỳ. Tiền cọc là tiền giữ hộ: nhận cọc không phải doanh thu, hoàn cọc không phải chi phí.
+ * Phần cọc trừ vào nợ khi trả phòng mới là doanh thu (không có bút toán thu riêng trong sổ).
+ */
+export function summarizeBusiness(transactions: CashTransaction[], contracts: Contract[], period: string) {
+  const tx = transactions.filter((t) => inPeriod(txDate(t), period));
+  const sum = (rows: { amount: number }[]) => rows.reduce((s, r) => s + r.amount, 0);
+  const costs = tx.filter((t) => t.type === 'expense' && t.category !== 'Hoàn tiền cọc');
+  const invoiceIncome = sum(tx.filter((t) => t.type === 'income' && t.category !== 'Thu tiền cọc'));
+  const depositKept = sum(keptDeposits(contracts).filter((k) => inPeriod(k.date, period)));
+  const byCategory: Record<string, number> = {};
+  for (const t of costs) byCategory[t.category] = (byCategory[t.category] || 0) + t.amount;
+  const revenue = invoiceIncome + depositKept;
+  const expense = sum(costs);
+  return {
+    invoiceIncome,
+    depositKept,
+    revenue,
+    expense,
+    profit: revenue - expense,
+    expenseByCategory: Object.entries(byCategory).sort((a, b) => b[1] - a[1]),
+    depositReceived: sum(tx.filter((t) => t.type === 'income' && t.category === 'Thu tiền cọc')),
+    depositRefunded: sum(tx.filter((t) => t.type === 'expense' && t.category === 'Hoàn tiền cọc')),
+  };
+}
+
+/** Các tháng 'YYYY-MM' có phát sinh, mới nhất trước; luôn có `curMonth`. */
+export function reportMonths(
+  transactions: CashTransaction[],
+  contracts: Contract[],
+  invoices: Invoice[],
+  curMonth: string
+): string[] {
+  const dates = [
+    ...transactions.map(txDate),
+    ...keptDeposits(contracts).map((k) => k.date),
+    ...invoices.filter((i) => i.status !== 'draft').map((i) => i.billingMonth),
+  ];
+  const months = dates.map((d) => d.slice(0, 7)).filter((m) => /^\d{4}-\d{2}$/.test(m));
+  return [...new Set([curMonth, ...months])].sort().reverse();
+}
+
+/** Doanh thu / chi phí / lợi nhuận `n` kỳ gần nhất (tới `curMonth`). */
+export function buildMonthlyChart(transactions: CashTransaction[], curMonth: string, n = 5, contracts: Contract[] = []) {
   return Array.from({ length: n }, (_, i) => {
     const ym = shiftMonth(curMonth, i - n + 1);
-    const tx = transactions.filter((t) => (t.isoDate || '').startsWith(ym));
-    const income = tx.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0);
-    const expense = tx.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
-    return { month: monthLabel(ym), income, expense, profit: income - expense };
+    const { revenue, expense, profit } = summarizeBusiness(transactions, contracts, ym);
+    return { month: monthLabel(ym), income: revenue, expense, profit };
   });
 }
 

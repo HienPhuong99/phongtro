@@ -2168,15 +2168,6 @@ export const SEED_TRANSACTIONS: CashTransaction[] = [
 ];
 
 // Tổng thu ban đầu: 17.078.600 (T9) + 28.450.000 (T8) + 28.621.000 (T7) + 5.000.000 (Cọc T7) + 21.080.000 (T6) + 4.850.000 (Cọc T6) = 105.079.600 / 105.191.400
-// Dữ liệu lịch sử hiển thị trên biểu đồ Báo cáo kinh doanh
-export const SEED_MONTHLY_CHART = [
-  { month: 'T6/2026', income: 22191000, expense: 1650000, profit: 20541000 },
-  { month: 'T7/2026', income: 28750000, expense: 1350000, profit: 27400000 },
-  { month: 'T8/2026', income: 28850000, expense: 1150000, profit: 27700000 },
-  { month: 'T9/2026', income: 18438600, expense: 1420000, profit: 17018600 },
-  { month: 'T10/2026', income: 6961800, expense: 1050000, profit: 5911800 },
-];
-
 export const SEED_CALENDAR_EVENTS: CalendarEventItem[] = [
   {
     id: 'ev-1',
